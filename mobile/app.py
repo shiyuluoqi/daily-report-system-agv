@@ -1147,7 +1147,7 @@ def new_project():
     body = f"""{f'<div class="err">{q(err)}</div>' if err else ''}
 <form method="post">
   <div class="card">
-    <label>项目名称</label><input type="text" name="name" required placeholder="例如：云岚智能仓储升级项目">
+    <label>项目名称</label><input type="text" name="name" required placeholder="例如：界面演示项目">
     <label>合同人天（可留空）</label><input type="number" name="contract_days" step="0.5" min="0" placeholder="例如 80">
     <label>入场时间（可留空）</label><input type="date" name="entry_date">
     <label>负责人（可留空）</label><input type="text" name="lead" placeholder="例如：张工">
