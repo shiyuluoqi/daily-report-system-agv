@@ -1,0 +1,20 @@
+# Local data & credentials (not part of the repo)
+data/
+backup/
+settings.json
+sync_token.txt
+*.lnk
+_startup.log
+
+# Build / runtime artifacts
+__pycache__/
+*.pyc
+.venv/
+apk/
+local_data/
+build_dir/
+
+# Temp
+_t_*/
+tmp*/
+*.tmp
