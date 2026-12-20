@@ -39,12 +39,12 @@ for _p in (BASE, BASE.parent):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 
 # 同步协议版本：包内 manifest.json 与在线 API 都会带上。
 # 2 = 增加 manifest + 未知字段原样保留 + xlsx 附带 rest/done 两列
 SCHEMA_VERSION = 2
-GENERATOR = "daily-report-mobile/1.0.1"
+GENERATOR = "daily-report-mobile/1.0.2"
 REC_KNOWN_KEYS = {
     "date", "stage", "daily", "tomorrow", "issue", "done",
     "rest", "shift", "day_names", "night_names",
@@ -816,8 +816,24 @@ FORM_JS = r"""
       if (chip) chip.classList.toggle('on', on);
     });
   }
+  // q36：两组出勤互相独立 —— 今日（day_names/night_names）与明日（tomorrow_day/tomorrow_night）。
+  // 组内白夜班互斥、手填框与 chips 双向同步；两组之间不互相影响。
+  var PAIRS = [
+    { day: 'day_names', night: 'night_names', shiftBox: 'shiftBox', nightBox: 'nightBox',
+      dayLabel: 'dayLabel', dayText: '今日出勤人员', shiftText: '白班出勤人员' },
+    { day: 'tomorrow_day', night: 'tomorrow_night', shiftBox: 'tmShiftBox', nightBox: 'tmNightBox',
+      dayLabel: 'tmDayLabel', dayText: '明日出勤人员', shiftText: '明日白班人员' }
+  ];
+  function pairOf(field) {
+    for (var i = 0; i < PAIRS.length; i++) {
+      if (PAIRS[i].day === field || PAIRS[i].night === field) return PAIRS[i];
+    }
+    return null;
+  }
   function otherField(field) {
-    return field === 'day_names' ? 'night_names' : 'day_names';
+    var p = pairOf(field);
+    if (!p) return field;
+    return field === p.day ? p.night : p.day;
   }
   // 手填框变化：chips 实时跟着勾/不勾；同一人不再留在另一侧（白夜班互斥）
   function onTextEdit(field) {
@@ -843,22 +859,25 @@ FORM_JS = r"""
     }
   }
   // 把手填框与 chips 对齐（初始化 / 取消休息后恢复）：白班优先，同人从夜班移走
+  function initPair(p) {
+    var day = namesOf(p.day);
+    writeText(p.day, day);
+    setChips(p.day, day);
+    var night = namesOf(p.night).filter(function (m) { return day.indexOf(m) < 0; });
+    writeText(p.night, night);
+    setChips(p.night, night);
+  }
   function initNames() {
-    var day = namesOf('day_names');
-    writeText('day_names', day);
-    setChips('day_names', day);
-    var night = namesOf('night_names').filter(function (m) { return day.indexOf(m) < 0; });
-    writeText('night_names', night);
-    setChips('night_names', night);
+    PAIRS.forEach(initPair);
   }
   initNames();
-  ['day_names', 'night_names'].forEach(function (field) {
-    var input = f.querySelector('input[name="' + field + '"]');
-    if (input) input.addEventListener('input', function () { onTextEdit(field); });
-  });
-  ['day_names', 'night_names'].forEach(function (field) {
-    Array.prototype.forEach.call(f.querySelectorAll('input[name="' + field + '_pick"]'), function (el) {
-      el.addEventListener('change', function () { onChipToggle(field, el.value, el.checked); });
+  PAIRS.forEach(function (p) {
+    [p.day, p.night].forEach(function (field) {
+      var input = f.querySelector('input[name="' + field + '"]');
+      if (input) input.addEventListener('input', function () { onTextEdit(field); });
+      Array.prototype.forEach.call(f.querySelectorAll('input[name="' + field + '_pick"]'), function (el) {
+        el.addEventListener('change', function () { onChipToggle(field, el.value, el.checked); });
+      });
     });
   });
   var stageBtn = f.querySelector('#stageBtn');
@@ -866,9 +885,13 @@ FORM_JS = r"""
   var stageInput = f.querySelector('#stageInput');
   function closeStage() { if (stageMenu) stageMenu.classList.remove('open'); }
   function syncShift() {
-    var sb = f.querySelector('#shiftBox');
-    var nb = f.querySelector('#nightBox');
-    if (sb && nb) nb.style.display = sb.checked ? 'block' : 'none';
+    PAIRS.forEach(function (p) {
+      var sb = f.querySelector('#' + p.shiftBox);
+      var nb = f.querySelector('#' + p.nightBox);
+      if (sb && nb) nb.style.display = sb.checked ? 'block' : 'none';
+      var lb = f.querySelector('#' + p.dayLabel);
+      if (lb) lb.textContent = sb && sb.checked ? p.shiftText : p.dayText;
+    });
   }
   function syncRest() {
     var rb = f.querySelector('#restBox');
@@ -877,7 +900,9 @@ FORM_JS = r"""
       if (rest) { el.value = ''; el.disabled = true; el.classList.add('grey'); }
       else { el.disabled = false; el.classList.remove('grey'); }
     });
-    Array.prototype.forEach.call(f.querySelectorAll('#attendBox input'), function (el) {
+    Array.prototype.forEach.call(
+      f.querySelectorAll('#attendBox input, #tmAttendBox input, #shiftBox, #tmShiftBox'),
+      function (el) {
       el.disabled = rest;
       el.classList.toggle('grey', rest);
       if (rest && el.type === 'checkbox') {
@@ -889,16 +914,17 @@ FORM_JS = r"""
     if (stageBtn) stageBtn.disabled = rest;
     var hint = f.querySelector('#restHint');
     if (hint) hint.style.display = rest ? 'block' : 'none';
-    if (!rest) initNames();
+    if (!rest) { syncShift(); initNames(); }
   }
   f.addEventListener('chipchange', function (e) {
     var chip = e.target.closest ? e.target.closest('.chip') : null;
     if (!chip) return;
     var box = chip.querySelector('input');
-    if (box && box.name === 'day_names_pick') onChipToggle('day_names', box.value, box.checked);
-    if (box && box.name === 'night_names_pick') onChipToggle('night_names', box.value, box.checked);
-    if (chip.querySelector('#shiftBox')) { syncShift(); syncRest(); }
-    if (chip.querySelector('#restBox')) syncRest();
+    if (!box) return;
+    var pick = box.name.match(/^(day_names|night_names|tomorrow_day|tomorrow_night)_pick$/);
+    if (pick) onChipToggle(pick[1], box.value, box.checked);
+    if (box.id === 'shiftBox' || box.id === 'tmShiftBox') syncShift();
+    if (box.id === 'restBox') syncRest();
   });
   if (stageBtn && stageMenu && stageInput) {
     stageBtn.addEventListener('click', function (e) {
@@ -1340,6 +1366,10 @@ def form(name: str):
                 night_names = [n for n in night_names if n not in overlap]
             existing = next((r for r in records if r["date"] == day), None)
             prev = _last_work_record_before(records, day)
+            # q36：明日出勤是表单上独立的一块（tomorrow_shift/tomorrow_day/tomorrow_night）。
+            # 老版本页面（1.0.1 及以前）不提交这三个字段，仍按原行为从源记录沿用，避免丢数据。
+            has_tm_form = any(k in request.form for k in
+                              ("tomorrow_shift", "tomorrow_day", "tomorrow_night"))
             if rest:
                 daily, tomorrow, issue = "休息", "", ""
                 shift, day_names, night_names = False, [], []
@@ -1347,10 +1377,18 @@ def form(name: str):
                 tm_shift, tm_day, tm_night = False, [], []
             else:
                 done = DONE_OPTIONS[0]   # 0.9.1 起手机端不展示「完成状态」，固定写「已完成」
-                src = existing if existing is not None else prev
-                tm_shift = bool(src.get("tomorrow_shift")) if src else False
-                tm_day = list(src.get("tomorrow_day") or []) if src else []
-                tm_night = list(src.get("tomorrow_night") or []) if src else []
+                if has_tm_form:
+                    tm_shift = request.form.get("tomorrow_shift") == "1"
+                    tm_day = core.split_names(request.form.get("tomorrow_day", ""))
+                    tm_night = core.split_names(request.form.get("tomorrow_night", "")) if tm_shift else []
+                    tm_overlap = set(tm_day) & set(tm_night)
+                    if tm_overlap:
+                        tm_night = [n for n in tm_night if n not in tm_overlap]
+                else:
+                    src = existing if existing is not None else prev
+                    tm_shift = bool(src.get("tomorrow_shift")) if src else False
+                    tm_day = list(src.get("tomorrow_day") or []) if src else []
+                    tm_night = list(src.get("tomorrow_night") or []) if src else []
             rec = {
                 "date": day,
                 "stage": request.form.get("stage") or meta.get("stage") or core.STAGES[0],
@@ -1382,6 +1420,8 @@ def form(name: str):
         daily_val = tomorrow_val = issue_val = ""
         day_sel, night_sel = set(), set()
         shift_on = False
+        tm_shift_on = False
+        tm_day_sel, tm_night_sel = set(), set()
         stage = base.get("stage") or meta.get("stage") or core.STAGES[0]
     else:
         daily_val = base.get("daily", "")
@@ -1391,6 +1431,14 @@ def form(name: str):
         night_sel = set(base.get("night_names") or [])
         shift_on = bool(base.get("shift") or night_sel)
         stage = base.get("stage") or meta.get("stage") or core.STAGES[0]
+        if current is not None:
+            tm_shift_on = bool(current.get("tomorrow_shift") or (current.get("tomorrow_night") or []))
+            tm_day_sel = set(current.get("tomorrow_day") or [])
+            tm_night_sel = set(current.get("tomorrow_night") or [])
+        else:
+            # 新日期（无当日记录）：明日出勤默认空白，白夜班开关沿用今日（与 PC 新填页一致）
+            tm_shift_on = shift_on
+            tm_day_sel, tm_night_sel = set(), set()
     _status_map = meta.get("member_status") or {}
     members = [m for m in (meta.get("members") or [])
                if _member_status_label(_status_map.get(m, "在职")) == "在职"]
@@ -1434,8 +1482,8 @@ def form(name: str):
     <div class="muted" id="restHint" style="margin-top:8px;display:{'block' if rest_on else 'none'}">今日休息：内容置空并锁定，保存后台账记「休息」。</div>
   </div>
 
-  <div class="card">
-    <h3>出勤</h3>
+  <div class="card" id="todayAtt">
+    <h3>今日出勤</h3>
     <div class="chips" style="align-items:center">
       <label class="chip{" on" if rest_on else ""}">
         <input type="checkbox" name="rest" value="1" id="restBox"{" checked" if rest_on else ""}>今天休息
@@ -1445,7 +1493,7 @@ def form(name: str):
       </label>
     </div>
     <div id="attendBox">
-      <label style="margin-top:16px">白班 / 出勤人员</label>
+      <label id="dayLabel" style="margin-top:16px">{"白班出勤人员" if shift_on else "今日出勤人员"}</label>
       <div class="chips" id="dayChips">{chips('day_names', day_sel)}</div>
       <input type="text" name="day_names" id="dayNames" style="margin-top:8px" placeholder="也可以手填，用、分隔"
              value="{q(core.join_names(sorted(day_sel)))}"{dis}>
@@ -1456,6 +1504,28 @@ def form(name: str):
                value="{q(core.join_names(sorted(night_sel)))}"{dis}>
       </div>
     </div>
+  </div>
+
+  <div class="card" id="tomorrowAtt">
+    <h3>明日出勤</h3>
+    <div class="chips" style="align-items:center">
+      <label class="chip{" on" if tm_shift_on else ""}" id="tmShiftChip">
+        <input type="checkbox" name="tomorrow_shift" value="1" id="tmShiftBox"{" checked" if tm_shift_on else ""}{dis}>明日有白夜班
+      </label>
+    </div>
+    <div id="tmAttendBox">
+      <label id="tmDayLabel" style="margin-top:16px">{"明日白班人员" if tm_shift_on else "明日出勤人员"}</label>
+      <div class="chips" id="tmDayChips">{chips('tomorrow_day', tm_day_sel)}</div>
+      <input type="text" name="tomorrow_day" id="tmDayNames" style="margin-top:8px" placeholder="明日出勤人员，也可以手填，用、分隔"
+             value="{q(core.join_names(sorted(tm_day_sel)))}"{dis}>
+      <div id="tmNightBox" style="{'display:block' if tm_shift_on else 'display:none'}">
+        <label>明日夜班人员</label>
+        <div class="chips" id="tmNightChips">{chips('tomorrow_night', tm_night_sel)}</div>
+        <input type="text" name="tomorrow_night" id="tmNightNames" style="margin-top:8px" placeholder="明日夜班人员，用、分隔"
+               value="{q(core.join_names(sorted(tm_night_sel)))}"{dis}>
+      </div>
+    </div>
+    <div class="muted" style="margin-top:8px">明日出勤只用于「复制日报」，不写入台账。</div>
   </div>
 
   <div class="bar"><button class="btn" type="submit">保存</button></div>
