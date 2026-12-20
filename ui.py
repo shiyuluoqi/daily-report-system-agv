@@ -495,7 +495,7 @@ class App(tk.Tk):
         info.pack(fill="x")
         iin = tk.Frame(info, bg=CARD, padx=px(26), pady=px(18))
         iin.pack(fill="x")
-        tk.Label(iin, text="制作人：时雨罗柒", font=font(11, bold=True),
+        tk.Label(iin, text="制作人：shiyuluoqi", font=font(11, bold=True),
                  bg=CARD, fg=TEXT).pack(anchor="w")
         tk.Label(iin, text=f"当前版本：v{__version__}　·　正式版",
                  font=font(10), bg=CARD, fg=MUTED).pack(anchor="w", pady=(px(4), px(0)))
